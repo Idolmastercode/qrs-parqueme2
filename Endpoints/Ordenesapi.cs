@@ -36,7 +36,10 @@ public record CitaIn(string? CitaConfirmada);
 /// <summary>Lo que de verdad llegó, por talla.</summary>
 public record ConteoRecibido(string? Talla, int Primeras, int Segundas);
 
-/// <summary>Registrar la entrega: conteo real (los faltantes no se pagan), precios y nota. Todo menos el conteo es opcional.</summary>
+/// <summary>
+/// Registrar la entrega: conteo real (los faltantes no se pagan) y nota. Todo menos el conteo es opcional.
+/// Precios y lotes solo vienen desde el panel; desde el calendario (quien recibe) vienen en null y se conservan.
+/// </summary>
 public record EntregaIn(
     List<ConteoRecibido>? Tallas, long? PrecioCentavos, long? PrecioSegundaCentavos,
     List<LoteDto>? LotesSegundas, string? Recibio, string? Nota);
@@ -280,8 +283,18 @@ public static class OrdenesApi
                     return Resp.Mal($"Talla {t.Talla}: llegaron {x.Primeras + x.Segundas} y solo se pidieron {t.Pedidas}.");
                 recibidas.Add(new TallaDto(t.Talla, t.Pedidas, x.Primeras, x.Segundas));
             }
-            List<LoteDto> lotes = c.LotesSegundas is null ? new List<LoteDto>() : LimpiarLotes(c.LotesSegundas);
-            if (RevisarLotes(lotes, recibidas) is string e1) return Resp.Mal(e1);
+            // Sin lotes (se registró desde el calendario, sin precios): se quedan los que tenía, si todavía caben
+            List<LoteDto> lotes;
+            if (c.LotesSegundas is null)
+            {
+                lotes = o.LotesSegundas.Select(l => new LoteDto(l.Cantidad, l.PrecioCentavos, l.Talla, l.Motivo)).ToList();
+                if (RevisarLotes(lotes, recibidas) is not null) lotes = [];
+            }
+            else
+            {
+                lotes = LimpiarLotes(c.LotesSegundas);
+                if (RevisarLotes(lotes, recibidas) is string e1) return Resp.Mal(e1);
+            }
 
             // Lo que había declarado el proveedor se guarda para comparar (si se reabre, se conserva el original)
             var declarado = actuales.Select(t => new TallaDto(t.Talla, t.Pedidas, t.Primeras, t.Segundas)).ToList();
