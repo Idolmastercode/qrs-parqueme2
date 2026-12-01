@@ -16,6 +16,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<OrdenTalla> OrdenTallas => Set<OrdenTalla>();
     public DbSet<LoteSegundas> LotesSegundas => Set<LoteSegundas>();
     public DbSet<CambioOrden> CambiosOrden => Set<CambioOrden>();
+    public DbSet<Usuario> Usuarios => Set<Usuario>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -103,6 +104,18 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.Talla).HasMaxLength(10);
             e.HasOne(x => x.Orden).WithMany(o => o.LotesSegundas).HasForeignKey(x => x.OrdenId).OnDelete(DeleteBehavior.Cascade);
             e.ToTable(t => t.HasCheckConstraint("CK_LoteSegundas", "Cantidad > 0 AND PrecioCentavos >= 0"));
+        });
+
+        // ---------- Usuarios ----------
+        b.Entity<Usuario>(e =>
+        {
+            // NOCASE: "Juan" y "juan" son el mismo usuario
+            e.Property(x => x.NombreUsuario).HasMaxLength(40).IsRequired().UseCollation("NOCASE");
+            e.HasIndex(x => x.NombreUsuario).IsUnique();
+            e.Property(x => x.Nombre).HasMaxLength(80).IsRequired();
+            e.Property(x => x.Rol).HasMaxLength(30).IsRequired();
+            e.Property(x => x.HuellaContrasena).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Sello).HasMaxLength(40).IsRequired();
         });
 
         // ---------- Bitácora ----------

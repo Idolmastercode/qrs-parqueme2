@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using qrs_back.Data;
 using qrs_back.Endpoints;
 using qrs_back.Puente;
+using qrs_back.Seguridad;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -18,10 +19,15 @@ builder.Services.AddOpenApi();
 
 // Quién puede abrir el panel (React) y llamar a la API: solo compus de la red de la oficina
 // (192.168.x.x, 10.x.x.x…). El panel vive en el servidor local, nunca en internet.
+// AllowCredentials: para que el navegador mande la cookie de la sesión.
 builder.Services.AddCors(o => o.AddPolicy("panel", p => p
     .SetIsOriginAllowed(EsRedLocal)
     .AllowAnyHeader()
-    .AllowAnyMethod()));
+    .AllowAnyMethod()
+    .AllowCredentials()));
+
+// Usuarios y sesiones (cookie). Ver Seguridad/Sesiones.cs
+builder.Services.AddSesiones();
 
 // Sincronización con la página pública de los QR (el "puente" en IONOS).
 // Se configura en appsettings.json → "Puente". Sin configurar, no hace nada.
@@ -47,6 +53,30 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("panel");
+app.UseAuthentication();
+
+// Toda la API del panel pide sesión. Quedan abiertas solo:
+//   /api/t/...            página del proveedor (el QR)
+//   /api/sesion/entrar    y /api/sesion/salir
+//   /api/dev/...          solo existe en Development
+app.Use(async (ctx, next) =>
+{
+    var ruta = ctx.Request.Path;
+    var abierta = !ruta.StartsWithSegments("/api")
+        || ruta.StartsWithSegments("/api/t")
+        || ruta.StartsWithSegments("/api/sesion/entrar")
+        || ruta.StartsWithSegments("/api/sesion/salir")
+        || ruta.StartsWithSegments("/api/dev");
+    if (!abierta && ctx.User.Identity?.IsAuthenticated != true)
+    {
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Tu sesión terminó. Vuelve a entrar." });
+        return;
+    }
+    await next();
+});
+
+app.UseAuthorization();
 app.UseRateLimiter();
 
 // Prueba de vida: si esto responde con las 4 empresas, la base y la migración están bien.
@@ -60,13 +90,17 @@ app.MapGet("/api/empresas", async (AppDb db) =>
 app.MapCatalogos();
 app.MapProducciones();
 app.MapOrdenes();
-app.MapDev();
 app.MapPublico();
+app.MapUsuarios();
+app.MapDev(); // solo existe con "dotnet run" (Development): /api/dev/sembrar
 
 // Página del proveedor: el QR apunta aquí (en producción: https://pedidos.cartoonia.mx/t/{token}).
 // Es un solo archivo en wwwroot; la página lee el token de la dirección y llama a /api/t/{token}.
 var paginaProveedor = Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "proveedor.html");
 app.MapGet("/t/{token}", () => Results.File(paginaProveedor, "text/html; charset=utf-8"));
+
+// Primera vez: crea el usuario admin (ver "AdminInicial" en appsettings.json)
+await app.CrearAdminInicial();
 
 app.Run();
 

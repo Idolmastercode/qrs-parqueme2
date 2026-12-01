@@ -146,7 +146,7 @@ public class SincronizadorPuente(
             guardados.Add(e.Id);
         }
 
-        var conf = await cliente.PostAsJsonAsync("api/puente/envios/confirmar", new { ids = guardados }, Json, ct);
+        var conf = await cliente.PostAsync("api/puente/envios/confirmar", Cuerpo(new { ids = guardados }), ct);
         await Revisar(conf, ct);
         _ultimaHuella = ""; // lo que se guardó cambia la lista: que se suba en esta misma vuelta
     }
@@ -182,13 +182,20 @@ public class SincronizadorPuente(
         var huella = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
         if (huella == _ultimaHuella && DateTime.UtcNow - _ultimaSubida < TimeSpan.FromMinutes(5)) return;
 
-        var r = await cliente.PutAsJsonAsync("api/puente/ordenes", new { ordenes = lista }, Json, ct);
+        var r = await cliente.PutAsync("api/puente/ordenes", Cuerpo(new { ordenes = lista }), ct);
         await Revisar(r, ct);
         _ultimaHuella = huella;
         _ultimaSubida = DateTime.UtcNow;
         var res = await r.Content.ReadFromJsonAsync<RespuestaSubida>(Json, ct);
         log.LogDebug("Puente: {N} órdenes publicadas, {B} quitadas", res?.Ordenes, res?.Borradas);
     }
+
+    /// <summary>
+    /// JSON con su tamaño (Content-Length). PutAsJsonAsync lo manda "por partes" (chunked) y el hosting
+    /// a veces lo recibe vacío ("Falta la lista de órdenes"); así llega completo siempre.
+    /// </summary>
+    private static StringContent Cuerpo(object datos) =>
+        new(JsonSerializer.Serialize(datos, Json), Encoding.UTF8, "application/json");
 
     private static string? Utc(DateTime? d) =>
         d?.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
