@@ -92,14 +92,11 @@ app.MapProducciones();
 app.MapOrdenes();
 app.MapPublico();
 app.MapUsuarios();
-app.MapDev(); // solo existe con "dotnet run" (Development): /api/dev/sembrar
+app.MapDev();
 
-// Página del proveedor: el QR apunta aquí (en producción: https://pedidos.cartoonia.mx/t/{token}).
-// Es un solo archivo en wwwroot; la página lee el token de la dirección y llama a /api/t/{token}.
 var paginaProveedor = Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "proveedor.html");
 app.MapGet("/t/{token}", () => Results.File(paginaProveedor, "text/html; charset=utf-8"));
 
-// Primera vez: crea el usuario admin (ver "AdminInicial" en appsettings.json)
 await app.CrearAdminInicial();
 
 app.Run();
