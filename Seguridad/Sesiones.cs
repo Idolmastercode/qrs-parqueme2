@@ -7,12 +7,6 @@ using qrs_back.Entities;
 
 namespace qrs_back.Seguridad;
 
-/// <summary>
-/// Sesión con cookie (solo la lee el servidor; el navegador no puede tocarla desde JavaScript).
-/// - Dura 12 horas y se renueva sola mientras se usa (se queda abierta en esa compu).
-/// - Si al usuario le cambian rol o contraseña, o lo desactivan, su sesión se cierra en la siguiente petición.
-/// - A la API le responde 401/403 (no redirige a ninguna página).
-/// </summary>
 public static class Sesiones
 {
     public const string ClaimSello = "sello";
@@ -38,7 +32,7 @@ public static class Sesiones
                 o.Events.OnRedirectToAccessDenied = c =>
                 {
                     c.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return Task.CompletedTask;
+                    return c.Response.WriteAsJsonAsync(new { error = "Tu usuario no tiene permiso para esto." });
                 };
                 o.Events.OnValidatePrincipal = async c =>
                 {
@@ -52,7 +46,6 @@ public static class Sesiones
                         await c.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                         return;
                     }
-                    // "En línea": se anota que anda usando el sistema (a lo mucho cada 2 minutos, para no escribir en cada clic)
                     var ahora = DateTime.UtcNow;
                     var hace2 = ahora.AddMinutes(-2);
                     await db.Usuarios
@@ -78,10 +71,6 @@ public static class Sesiones
     public static int? IdUsuario(this ClaimsPrincipal p) =>
         int.TryParse(p.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    /// <summary>
-    /// Si no hay ningún usuario (primera vez), crea el admin con la contraseña de appsettings.json → "AdminInicial"
-    /// (o admin / admin si no está). Al entrar, pide cambiarla.
-    /// </summary>
     public static async Task CrearAdminInicial(this WebApplication app)
     {
         using var scope = app.Services.CreateScope();
@@ -105,7 +94,6 @@ public static class Sesiones
         }
         catch (Exception e)
         {
-            // Normalmente: falta correr "dotnet ef database update"
             log.LogError("No se pudo revisar/crear el usuario inicial: {Error}", e.Message);
         }
     }
