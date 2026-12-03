@@ -50,7 +50,14 @@ public static class Sesiones
                     {
                         c.RejectPrincipal();
                         await c.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                        return;
                     }
+                    // "En línea": se anota que anda usando el sistema (a lo mucho cada 2 minutos, para no escribir en cada clic)
+                    var ahora = DateTime.UtcNow;
+                    var hace2 = ahora.AddMinutes(-2);
+                    await db.Usuarios
+                        .Where(u => u.Id == id && (u.UltimaActividadEn == null || u.UltimaActividadEn < hace2))
+                        .ExecuteUpdateAsync(x => x.SetProperty(u => u.UltimaActividadEn, (DateTime?)ahora));
                 };
             });
         services.AddAuthorization();

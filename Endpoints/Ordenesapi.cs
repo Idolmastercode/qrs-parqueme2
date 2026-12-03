@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using qrs_back.Data;
 using qrs_back.Entities;
+using qrs_back.Seguridad;
 
 namespace qrs_back.Endpoints;
 
@@ -69,15 +71,15 @@ public static class OrdenesApi
     {
         var g = app.MapGroup("/api/ordenes");
 
-        g.MapGet("/", async (AppDb db) =>
+        g.MapGet("/", async (AppDb db, ClaimsPrincipal yo) =>
         {
             var lista = await ConDetalle(db).AsNoTracking().OrderBy(o => o.Id).ToListAsync();
-            return lista.Select(Out).ToList();
+            return lista.Select(o => Para(yo, Out(o))).ToList();
         });
 
-        g.MapGet("/{id:int}", async (int id, AppDb db) =>
+        g.MapGet("/{id:int}", async (int id, AppDb db, ClaimsPrincipal yo) =>
             await ConDetalle(db).AsNoTracking().FirstOrDefaultAsync(o => o.Id == id) is Orden o
-                ? Results.Ok(Out(o))
+                ? Results.Ok(Para(yo, Out(o)))
                 : Results.NotFound());
 
         // ---------- Crear ----------
@@ -253,11 +255,22 @@ public static class OrdenesApi
         });
 
         // ---------- Registrar entrega: lo que de verdad llegó (y se paga) ----------
-        g.MapPost("/{id:int}/entrega", async (int id, EntregaIn c, AppDb db) =>
+        g.MapPost("/{id:int}/entrega", async (int id, EntregaIn c, AppDb db, ClaimsPrincipal yo) =>
         {
             var o = await ConDetalle(db).FirstOrDefaultAsync(x => x.Id == id);
             if (o is null) return Results.NotFound();
             if (o.EntregadaEn is not null) return Resp.Choca("Esta entrega ya se registró.");
+
+            // Recepción: solo entregas de su almacén, y sin tocar precios (aunque los manden)
+            if (SinPrecios(yo))
+            {
+                var proceso = await db.Procesos.Where(p => p.Id == o.ProcesoId).Select(p => p.Nombre).FirstAsync();
+                var suyo = yo.IsInRole(Roles.RecepcionProduccion) ? EsConfeccion(proceso) : !EsConfeccion(proceso);
+                if (!suyo) return Results.Json(new { error = "Esta entrega es del otro almacén." }, statusCode: StatusCodes.Status403Forbidden);
+                c = c with { PrecioCentavos = null, PrecioSegundaCentavos = null, LotesSegundas = null };
+            }
+            // Si no escriben quién recibió, queda el usuario que la registró
+            if (string.IsNullOrWhiteSpace(c.Recibio)) c = c with { Recibio = yo.FindFirstValue(Sesiones.ClaimNombre) };
 
             // Quién recibió: opcional
             var recibio = string.IsNullOrWhiteSpace(c.Recibio) ? null : c.Recibio.Trim();
@@ -324,7 +337,7 @@ public static class OrdenesApi
                 RegistradoEn = DateTime.UtcNow,
             });
             await db.SaveChangesAsync();
-            return Results.Ok(Out(o));
+            return Results.Ok(Para(yo, Out(o)));
         });
 
         // ---------- Reabrir una entrega ya registrada (motivo opcional, queda en la bitácora) ----------
@@ -407,6 +420,18 @@ public static class OrdenesApi
         o.DeclaradoJson is null ? null : JsonSerializer.Deserialize<List<TallaDto>>(o.DeclaradoJson, Json));
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Recepción (producción o empaque) no ve precios ni importes.</summary>
+    internal static bool SinPrecios(ClaimsPrincipal yo) => yo.IsInRole(Roles.RecepcionProduccion) || yo.IsInRole(Roles.RecepcionEmpaque);
+
+    /// <summary>Lo que se le manda a cada quien: a recepción, sin precios.</summary>
+    private static OrdenOut Para(ClaimsPrincipal yo, OrdenOut o) =>
+        SinPrecios(yo) ? o with { PrecioCentavos = 0, PrecioSegundaCentavos = 0, LotesSegundas = new List<LoteDto>() } : o;
+
+    /// <summary>Confección → almacén de Producción; todo lo demás → Empaque ("Confeccion", "confección"… cuentan igual).</summary>
+    internal static bool EsConfeccion(string nombre) =>
+        string.Concat(nombre.Normalize(System.Text.NormalizationForm.FormD).Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark))
+            .Trim().Equals("confeccion", StringComparison.OrdinalIgnoreCase);
 
     private static bool Igual(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
 

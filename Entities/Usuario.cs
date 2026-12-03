@@ -31,7 +31,11 @@ public class Usuario : IConFechas
     /// </summary>
     public string Sello { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>Último inicio de sesión.</summary>
     public DateTime? UltimoAccesoEn { get; set; }
+
+    /// <summary>Última vez que usó el sistema (se actualiza cada pocos minutos mientras lo usa): "en línea".</summary>
+    public DateTime? UltimaActividadEn { get; set; }
     public DateTime CreadoEn { get; set; }
     public DateTime ActualizadoEn { get; set; }
 }

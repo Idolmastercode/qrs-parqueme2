@@ -12,9 +12,10 @@ namespace qrs_back.Endpoints;
 public record SesionOut(int Id, string Usuario, string Nombre, string Rol, bool DebeCambiarContrasena);
 public record EntrarIn(string? Usuario, string? Contrasena);
 public record CambiarContrasenaIn(string? Actual, string? Nueva);
-public record UsuarioOut(int Id, string Usuario, string Nombre, string Rol, bool Activo, bool DebeCambiarContrasena, DateTime? UltimoAccesoEn, DateTime CreadoEn);
+public record UsuarioOut(int Id, string Usuario, string Nombre, string Rol, bool Activo, bool DebeCambiarContrasena,
+    DateTime? UltimoAccesoEn, DateTime? UltimaActividadEn, DateTime CreadoEn);
 public record UsuarioNuevo(string? Usuario, string? Nombre, string? Rol, string? Contrasena);
-public record UsuarioCambios(string? Nombre, string? Rol, bool? Activo);
+public record UsuarioCambios(string? Usuario, string? Contrasena, string? Nombre, string? Rol, bool? Activo);
 public record ResetContrasenaIn(string? Contrasena);
 
 /// <summary>
@@ -25,10 +26,12 @@ public record ResetContrasenaIn(string? Contrasena);
 ///   POST /api/sesion/contrasena  { actual, nueva }        → cambiar la mía
 /// USUARIOS (solo admin):
 ///   GET  /api/usuarios
-///   POST /api/usuarios                     { usuario, nombre, rol, contrasena }
-///   PUT  /api/usuarios/{id}                { nombre?, rol?, activo? }
-///   POST /api/usuarios/{id}/contrasena     { contrasena }  → la resetea (al entrar se pide una nueva)
-/// No se borran usuarios: se desactivan. Nunca puede quedarse el sistema sin un admin activo.
+///   POST /api/usuarios                     { usuario, contrasena, rol, nombre? }  (sin nombre: el usuario)
+///   PUT  /api/usuarios/{id}                { usuario?, contrasena?, rol?, activo?, nombre? }  el admin cambia lo que sea
+///   POST /api/usuarios/{id}/contrasena     { contrasena }
+///   POST /api/usuarios/{id}/cerrar-sesiones          → lo saca de todas las compus donde esté
+///   DELETE /api/usuarios/{id}                        → solo si ya está desactivado (primero se desactiva)
+/// Nunca puede quedarse el sistema sin un admin activo, y nadie se desactiva o se borra a sí mismo.
 /// </summary>
 public static partial class UsuariosApi
 {
@@ -87,8 +90,9 @@ public static partial class UsuariosApi
         {
             var usuario = LimpiarUsuario(c.Usuario);
             if (usuario is null) return Resp.Mal("El usuario debe tener de 3 a 40 letras, números, punto, guion o guion bajo (sin espacios).");
-            var nombre = LimpiarNombre(c.Nombre);
-            if (nombre is null) return Resp.Mal("Escribe el nombre (hasta 80 caracteres).");
+            // Sencillo: si no ponen nombre, se muestra el usuario
+            var nombre = string.IsNullOrWhiteSpace(c.Nombre) ? usuario : LimpiarNombre(c.Nombre);
+            if (nombre is null) return Resp.Mal("El nombre puede tener hasta 80 caracteres.");
             if (!Roles.Todos.Contains(c.Rol)) return Resp.Mal("Ese rol no existe.");
             if (Contrasenas.Revisar(c.Contrasena) is string e) return Resp.Mal(e);
             if (await db.Usuarios.AnyAsync(x => x.NombreUsuario == usuario)) return Resp.Choca($"Ya existe el usuario {usuario}.");
@@ -99,23 +103,40 @@ public static partial class UsuariosApi
                 Nombre = nombre,
                 Rol = c.Rol!,
                 HuellaContrasena = Contrasenas.Huella(c.Contrasena!),
-                DebeCambiarContrasena = true,
+                DebeCambiarContrasena = false, // la contraseña la pone el admin y ya
             };
             db.Usuarios.Add(u);
             await db.SaveChangesAsync();
             return Results.Ok(Out(u));
         });
 
-        g.MapPut("/{id:int}", async (int id, UsuarioCambios c, AppDb db) =>
+        g.MapPut("/{id:int}", async (int id, UsuarioCambios c, AppDb db, ClaimsPrincipal yo) =>
         {
             var u = await db.Usuarios.FindAsync(id);
             if (u is null) return Results.NotFound();
+            if (c.Activo == false && yo.IdUsuario() == id) return Resp.Choca("No puedes desactivarte a ti mismo.");
 
+            if (c.Usuario is not null)
+            {
+                var usuario = LimpiarUsuario(c.Usuario);
+                if (usuario is null) return Resp.Mal("El usuario debe tener de 3 a 40 letras, números, punto, guion o guion bajo (sin espacios).");
+                if (await db.Usuarios.AnyAsync(x => x.Id != id && x.NombreUsuario == usuario)) return Resp.Choca($"Ya existe el usuario {usuario}.");
+                // Si el nombre era el mismo usuario, se cambia junto
+                if (u.Nombre == u.NombreUsuario && c.Nombre is null) u.Nombre = usuario;
+                u.NombreUsuario = usuario;
+            }
             if (c.Nombre is not null)
             {
                 var nombre = LimpiarNombre(c.Nombre);
                 if (nombre is null) return Resp.Mal("Escribe el nombre (hasta 80 caracteres).");
                 u.Nombre = nombre;
+            }
+            if (!string.IsNullOrEmpty(c.Contrasena))
+            {
+                if (Contrasenas.Revisar(c.Contrasena) is string e) return Resp.Mal(e);
+                u.HuellaContrasena = Contrasenas.Huella(c.Contrasena);
+                u.DebeCambiarContrasena = false;
+                u.Sello = NuevoSello(); // sus sesiones abiertas se cierran
             }
             var rol = c.Rol ?? u.Rol;
             var activo = c.Activo ?? u.Activo;
@@ -132,13 +153,36 @@ public static partial class UsuariosApi
             return Results.Ok(Out(u));
         });
 
+        g.MapPost("/{id:int}/cerrar-sesiones", async (int id, AppDb db, ClaimsPrincipal yo) =>
+        {
+            var u = await db.Usuarios.FindAsync(id);
+            if (u is null) return Results.NotFound();
+            if (yo.IdUsuario() == id) return Resp.Choca("Para cerrar tu propia sesión usa «Salir».");
+            u.Sello = NuevoSello();
+            u.UltimaActividadEn = null;
+            await db.SaveChangesAsync();
+            return Results.Ok(Out(u));
+        });
+
+        // Borrar para siempre: solo un usuario ya desactivado (lo que registró conserva su nombre como texto)
+        g.MapDelete("/{id:int}", async (int id, AppDb db, ClaimsPrincipal yo) =>
+        {
+            var u = await db.Usuarios.FindAsync(id);
+            if (u is null) return Results.NotFound();
+            if (yo.IdUsuario() == id) return Resp.Choca("No puedes eliminarte a ti mismo.");
+            if (u.Activo) return Resp.Choca("Primero desactívalo.");
+            db.Usuarios.Remove(u);
+            await db.SaveChangesAsync();
+            return Results.NoContent();
+        });
+
         g.MapPost("/{id:int}/contrasena", async (int id, ResetContrasenaIn c, AppDb db) =>
         {
             var u = await db.Usuarios.FindAsync(id);
             if (u is null) return Results.NotFound();
             if (Contrasenas.Revisar(c.Contrasena) is string e) return Resp.Mal(e);
             u.HuellaContrasena = Contrasenas.Huella(c.Contrasena!);
-            u.DebeCambiarContrasena = true;
+            u.DebeCambiarContrasena = false;
             u.Sello = NuevoSello();
             await db.SaveChangesAsync();
             return Results.Ok(Out(u));
@@ -151,7 +195,7 @@ public static partial class UsuariosApi
     private static SesionOut Sesion(Usuario u) => new(u.Id, u.NombreUsuario, u.Nombre, u.Rol, u.DebeCambiarContrasena);
 
     private static UsuarioOut Out(Usuario u) =>
-        new(u.Id, u.NombreUsuario, u.Nombre, u.Rol, u.Activo, u.DebeCambiarContrasena, u.UltimoAccesoEn, u.CreadoEn);
+        new(u.Id, u.NombreUsuario, u.Nombre, u.Rol, u.Activo, u.DebeCambiarContrasena, u.UltimoAccesoEn, u.UltimaActividadEn, u.CreadoEn);
 
     private static string NuevoSello() => Guid.NewGuid().ToString("N");
 

@@ -4,6 +4,7 @@ using qrs_back.Data;
 using qrs_back.Endpoints;
 using qrs_back.Puente;
 using qrs_back.Seguridad;
+using qrs_back.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -76,6 +77,33 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// Qué puede hacer cada rol (la pantalla esconde lo mismo, pero quien manda es esto):
+//   admin, produccion → todo (usuarios: solo admin, ver UsuariosApi)
+//   consulta          → solo ver (GET)
+//   recepción         → ver y registrar entregas (sin precios: ver OrdenesApi)
+app.Use(async (ctx, next) =>
+{
+    var ruta = ctx.Request.Path;
+    if (ctx.User.Identity?.IsAuthenticated == true && ruta.StartsWithSegments("/api") && !ruta.StartsWithSegments("/api/sesion"))
+    {
+        var metodo = ctx.Request.Method;
+        var soloVer = HttpMethods.IsGet(metodo) || HttpMethods.IsHead(metodo);
+        var esEntrega = HttpMethods.IsPost(metodo) && EsRutaEntrega(ruta);
+        string? negado =
+            ctx.User.IsInRole(Roles.Consulta) && !soloVer ? "Tu usuario es de solo consulta."
+            : (ctx.User.IsInRole(Roles.RecepcionProduccion) || ctx.User.IsInRole(Roles.RecepcionEmpaque)) && !soloVer && !esEntrega
+                ? "Tu usuario solo puede registrar entregas."
+            : null;
+        if (negado is not null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = negado });
+            return;
+        }
+    }
+    await next();
+});
+
 app.UseAuthorization();
 app.UseRateLimiter();
 
@@ -92,14 +120,24 @@ app.MapProducciones();
 app.MapOrdenes();
 app.MapPublico();
 app.MapUsuarios();
-app.MapDev();
+app.MapDev(); // solo existe con "dotnet run" (Development): /api/dev/sembrar
 
+// Página del proveedor: el QR apunta aquí (en producción: https://pedidos.cartoonia.mx/t/{token}).
+// Es un solo archivo en wwwroot; la página lee el token de la dirección y llama a /api/t/{token}.
 var paginaProveedor = Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "proveedor.html");
 app.MapGet("/t/{token}", () => Results.File(paginaProveedor, "text/html; charset=utf-8"));
 
+// Primera vez: crea el usuario admin (ver "AdminInicial" en appsettings.json)
 await app.CrearAdminInicial();
 
 app.Run();
+
+// /api/ordenes/123/entrega
+static bool EsRutaEntrega(PathString ruta)
+{
+    var partes = (ruta.Value ?? "").Trim('/').Split('/');
+    return partes.Length == 4 && partes[0] == "api" && partes[1] == "ordenes" && int.TryParse(partes[2], out _) && partes[3] == "entrega";
+}
 
 static bool EsRedLocal(string origen)
 {

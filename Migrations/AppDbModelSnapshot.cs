@@ -866,6 +866,9 @@ namespace qrs_back.Api.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("UltimaActividadEn")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("UltimoAccesoEn")
                         .HasColumnType("TEXT");
 

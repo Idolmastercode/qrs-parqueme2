@@ -11,7 +11,6 @@ public static class Contrasenas
     private const int Iteraciones = 120_000;
     private const int LargoSal = 16;
     private const int LargoHuella = 32;
-    public const int Minimo = 6;
 
     public static string Huella(string contrasena)
     {
@@ -37,9 +36,9 @@ public static class Contrasenas
         }
     }
 
-    /// <summary>Null si está bien; si no, el motivo.</summary>
+    /// <summary>Null si está bien; si no, el motivo. Sin reglas de complejidad: la pone el admin como quiera.</summary>
     public static string? Revisar(string? contrasena) =>
-        string.IsNullOrEmpty(contrasena) || contrasena.Length < Minimo ? $"La contraseña debe tener al menos {Minimo} caracteres."
+        string.IsNullOrEmpty(contrasena) ? "Escribe una contraseña."
         : contrasena.Length > 100 ? "La contraseña es demasiado larga."
         : null;
 }
