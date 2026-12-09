@@ -12,15 +12,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AppDb>(o => o
     .UseSqlite(builder.Configuration.GetConnectionString("Qrs"))
-    // Tallas y lotes dependen de Orden, que tiene filtro de borrado lógico. Es intencional: si la orden
-    // está oculta, sus tallas también. EF lo advierte por si fuera un error; aquí no lo es.
     .ConfigureWarnings(w => w.Ignore(CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning)));
 
 builder.Services.AddOpenApi();
 
-// Quién puede abrir el panel (React) y llamar a la API: solo compus de la red de la oficina
-// (192.168.x.x, 10.x.x.x…). El panel vive en el servidor local, nunca en internet.
-// AllowCredentials: para que el navegador mande la cookie de la sesión.
 builder.Services.AddCors(o => o.AddPolicy("panel", p => p
     .SetIsOriginAllowed(EsRedLocal)
     .AllowAnyHeader()
