@@ -17,6 +17,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<LoteSegundas> LotesSegundas => Set<LoteSegundas>();
     public DbSet<CambioOrden> CambiosOrden => Set<CambioOrden>();
     public DbSet<Usuario> Usuarios => Set<Usuario>();
+    public DbSet<Ajuste> Ajustes => Set<Ajuste>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -116,6 +117,14 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.Rol).HasMaxLength(30).IsRequired();
             e.Property(x => x.HuellaContrasena).HasMaxLength(200).IsRequired();
             e.Property(x => x.Sello).HasMaxLength(40).IsRequired();
+        });
+
+        // ---------- Ajustes generales (tallas, capacidad de los almacenes) ----------
+        b.Entity<Ajuste>(e =>
+        {
+            e.HasKey(x => x.Clave);
+            e.Property(x => x.Clave).HasMaxLength(40);
+            e.Property(x => x.Valor).HasMaxLength(4000).IsRequired();
         });
 
         // ---------- Bitácora ----------

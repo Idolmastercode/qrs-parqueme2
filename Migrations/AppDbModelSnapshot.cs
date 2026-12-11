@@ -17,6 +17,22 @@ namespace qrs_back.Api.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
 
+            modelBuilder.Entity("qrs_back.Entities.Ajuste", b =>
+                {
+                    b.Property<string>("Clave")
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Valor")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Clave");
+
+                    b.ToTable("Ajustes");
+                });
+
             modelBuilder.Entity("qrs_back.Entities.CambioOrden", b =>
                 {
                     b.Property<int>("Id")
@@ -508,6 +524,9 @@ namespace qrs_back.Api.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
+
+                    b.Property<long?>("PrecioDefaultCentavos")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 

@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using qrs_back.Data;
@@ -5,35 +7,63 @@ using qrs_back.Entities;
 
 namespace qrs_back.Endpoints;
 
+/// <summary>Lo que regresa crear o editar (sin conteos).</summary>
 public record CatalogoDto(int Id, string Nombre, bool Activo);
+
+/// <summary>En la lista: usos = órdenes (proveedores, procesos) u OP (clientes) en las que aparece.</summary>
+public record CatalogoListaDto(int Id, string Nombre, bool Activo, int Usos);
 
 /// <summary>Cuerpo para crear o editar. En PUT, lo que venga null no se toca.</summary>
 public record GuardarCatalogo(string? Nombre, bool? Activo);
 
-/// <summary>Proveedor con los procesos que hace (procesoIds).</summary>
-public record ProveedorDto(int Id, string Nombre, bool Activo, List<int> ProcesoIds);
+/// <summary>Proveedor con los procesos que hace (procesoIds) y su precio fijo opcional.</summary>
+public record ProveedorDto(int Id, string Nombre, bool Activo, List<int> ProcesoIds, long? PrecioDefaultCentavos, int Usos);
 
 public record ProcesosDeProveedor(List<int>? ProcesoIds);
 
+/// <summary>null = sin precio fijo.</summary>
+public record PrecioDeProveedor(long? PrecioDefaultCentavos);
+
+/// <summary>Ajustes generales. null = no se ha cambiado: el panel usa el de fábrica.</summary>
+public record AjustesDto(List<string>? Tallas, int? CapacidadProduccion, int? CapacidadEmpaque);
+
 public static partial class CatalogosApi
 {
+    private const string ClaveTallas = "tallas";
+    private const string ClaveCapProduccion = "capacidad.produccion";
+    private const string ClaveCapEmpaque = "capacidad.empaque";
+
     public static void MapCatalogos(this IEndpointRouteBuilder app)
     {
-        // Todo junto, con la misma forma que MOCK_CATALOGOS del front: una sola llamada al abrir el panel.
-        // Incluye los inactivos para que las órdenes viejas sigan mostrando su nombre;
+        // Todo junto en una sola llamada al abrir el panel (y en cada actualización automática).
+        // Incluye los ocultos para que las órdenes viejas sigan mostrando su nombre;
         // el front solo ofrece los activos en las listas para elegir.
-        app.MapGet("/api/catalogos", async (AppDb db) => new
+        // Recepción no ve precios: a ellos les llega el precio fijo de los proveedores vacío.
+        app.MapGet("/api/catalogos", async (ClaimsPrincipal yo, AppDb db) =>
         {
-            empresas = await Lista(db.Empresas),
-            clientes = await Lista(db.Clientes),
-            proveedores = await Proveedores(db),
-            procesos = await Lista(db.Procesos),
+            var porCliente = await db.Producciones.GroupBy(p => p.ClienteId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            var porProveedor = await db.Ordenes.GroupBy(o => o.ProveedorId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            var porProceso = await db.Ordenes.GroupBy(o => o.ProcesoId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            var proveedores = await Proveedores(db, porProveedor);
+            if (OrdenesApi.SinPrecios(yo)) proveedores = proveedores.Select(p => p with { PrecioDefaultCentavos = null }).ToList();
+
+            return new
+            {
+                empresas = await Lista(db.Empresas, new Dictionary<int, int>()),
+                clientes = await Lista(db.Clientes, porCliente),
+                proveedores,
+                procesos = await Lista(db.Procesos, porProceso),
+                ajustes = await LeerAjustes(db),
+            };
         });
 
         // Las empresas no se editan desde aquí: son 4 fijas y vienen en la semilla.
-        Mapear<Cliente>(app, "clientes", "cliente", db => db.Clientes);
-        Mapear<Proveedor>(app, "proveedores", "proveedor", db => db.Proveedores);
-        Mapear<Proceso>(app, "procesos", "proceso", db => db.Procesos);
+        Mapear<Cliente>(app, "clientes", "cliente", db => db.Clientes, "OP",
+            (db, id) => db.Producciones.IgnoreQueryFilters().CountAsync(p => p.ClienteId == id));
+        Mapear<Proveedor>(app, "proveedores", "proveedor", db => db.Proveedores, "órdenes",
+            (db, id) => db.Ordenes.IgnoreQueryFilters().CountAsync(o => o.ProveedorId == id));
+        Mapear<Proceso>(app, "procesos", "proceso", db => db.Procesos, "órdenes",
+            (db, id) => db.Ordenes.IgnoreQueryFilters().CountAsync(o => o.ProcesoId == id));
 
         // Qué procesos hace un proveedor (reemplaza la lista completa): { procesoIds: [1, 3] }
         app.MapPut("/api/proveedores/{id:int}/procesos", async (int id, ProcesosDeProveedor cuerpo, AppDb db) =>
@@ -50,26 +80,75 @@ public static partial class CatalogosApi
                 prov.Procesos.Add(new ProveedorProceso { ProveedorId = id, ProcesoId = pid });
 
             await db.SaveChangesAsync();
-            return Results.Ok(new ProveedorDto(prov.Id, prov.Nombre, prov.Activo, prov.Procesos.Select(x => x.ProcesoId).Order().ToList()));
+            return Results.Ok(await UnProveedor(db, id));
         });
+
+        // Precio fijo del proveedor (solo admin): { precioDefaultCentavos: 1250 } o null para quitarlo.
+        // No cambia ninguna orden ya hecha: solo se usa para llenar el precio de las nuevas.
+        app.MapPut("/api/proveedores/{id:int}/precio", async (int id, PrecioDeProveedor cuerpo, AppDb db) =>
+        {
+            var prov = await db.Proveedores.FindAsync(id);
+            if (prov is null) return Results.NotFound();
+            if (cuerpo.PrecioDefaultCentavos is < 0 or > 100_000_000) return Resp.Mal("Escribe un precio válido.");
+
+            prov.PrecioDefaultCentavos = cuerpo.PrecioDefaultCentavos;
+            await db.SaveChangesAsync();
+            return Results.Ok(await UnProveedor(db, id));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
+
+        // Ajustes generales (solo admin). Lo que venga null no se toca.
+        // { tallas?: ["CH","M","G"], capacidadProduccion?: 3000, capacidadEmpaque?: 3000 }
+        app.MapPut("/api/ajustes", async (AjustesDto cuerpo, AppDb db) =>
+        {
+            if (cuerpo.Tallas is not null)
+            {
+                var tallas = cuerpo.Tallas
+                    .Select(t => Espacios().Replace(t ?? "", "").ToUpperInvariant())
+                    .Where(t => t.Length > 0)
+                    .Distinct()
+                    .ToList();
+                if (tallas.Count == 0) return Resp.Mal("Deja al menos una talla.");
+                if (tallas.Count > 200) return Resp.Mal("Son demasiadas tallas (máximo 200).");
+                if (tallas.FirstOrDefault(t => t.Length > 10) is string larga) return Resp.Mal($"La talla {larga} es muy larga (máximo 10).");
+                await Poner(db, ClaveTallas, JsonSerializer.Serialize(tallas));
+            }
+            foreach (var (clave, valor) in new[] { (ClaveCapProduccion, cuerpo.CapacidadProduccion), (ClaveCapEmpaque, cuerpo.CapacidadEmpaque) })
+            {
+                if (valor is null) continue;
+                if (valor is < 1 or > 1_000_000) return Resp.Mal("La capacidad debe ser de 1 a 1,000,000 piezas por día.");
+                await Poner(db, clave, valor.Value.ToString());
+            }
+            await db.SaveChangesAsync();
+            return Results.Ok(await LeerAjustes(db));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
     }
 
-    private static Task<List<ProveedorDto>> Proveedores(AppDb db) =>
-        db.Proveedores
+    private static async Task<List<ProveedorDto>> Proveedores(AppDb db, Dictionary<int, int> usos)
+    {
+        var lista = await db.Proveedores
             .OrderBy(x => x.Nombre)
-            .Select(x => new ProveedorDto(x.Id, x.Nombre, x.Activo, x.Procesos.Select(pp => pp.ProcesoId).OrderBy(i => i).ToList()))
+            .Select(x => new { x.Id, x.Nombre, x.Activo, ProcesoIds = x.Procesos.Select(pp => pp.ProcesoId).OrderBy(i => i).ToList(), x.PrecioDefaultCentavos })
             .ToListAsync();
+        return lista.Select(x => new ProveedorDto(x.Id, x.Nombre, x.Activo, x.ProcesoIds, x.PrecioDefaultCentavos, usos.GetValueOrDefault(x.Id))).ToList();
+    }
 
-    // GET /api/{ruta}       lista
-    // POST /api/{ruta}      { nombre }            → 201, 400 si viene vacío, 409 si ya existe
-    // PUT /api/{ruta}/{id}  { nombre?, activo? }  → 200, 404, 409
-    // No hay DELETE: para quitarlo de las listas se manda activo:false.
-    private static void Mapear<T>(IEndpointRouteBuilder app, string ruta, string singular, Func<AppDb, DbSet<T>> tabla)
+    private static async Task<ProveedorDto> UnProveedor(AppDb db, int id)
+    {
+        var usos = await db.Ordenes.CountAsync(o => o.ProveedorId == id);
+        return (await Proveedores(db, new Dictionary<int, int> { [id] = usos })).First(p => p.Id == id);
+    }
+
+    // GET    /api/{ruta}       lista
+    // POST   /api/{ruta}       { nombre }            → 201, 400 si viene vacío, 409 si ya existe
+    // PUT    /api/{ruta}/{id}  { nombre?, activo? }  → 200, 404, 409   (activo:false = ocultar)
+    // DELETE /api/{ruta}/{id}  solo admin, solo si está oculto y nunca se usó (si no, se queda para el historial)
+    private static void Mapear<T>(IEndpointRouteBuilder app, string ruta, string singular, Func<AppDb, DbSet<T>> tabla,
+        string queCuenta, Func<AppDb, int, Task<int>> usosEnHistorial)
         where T : Catalogo, new()
     {
         var g = app.MapGroup($"/api/{ruta}");
 
-        g.MapGet("/", (AppDb db) => Lista(tabla(db)));
+        g.MapGet("/", (AppDb db) => Lista(tabla(db), new Dictionary<int, int>()));
 
         g.MapPost("/", async (GuardarCatalogo cuerpo, AppDb db) =>
         {
@@ -104,10 +183,29 @@ public static partial class CatalogosApi
             await db.SaveChangesAsync();
             return Results.Ok(Dto(item));
         });
+
+        // Borrar de verdad solo lo que nunca se usó (capturado por error). Lo usado se queda oculto
+        // para que el historial siga mostrando su nombre. Cuentan también las órdenes borradas.
+        g.MapDelete("/{id:int}", async (int id, AppDb db) =>
+        {
+            var item = await tabla(db).FindAsync(id);
+            if (item is null) return Results.NotFound();
+            if (item.Activo) return Resp.Choca("Primero ocúltalo.");
+
+            var n = await usosEnHistorial(db, id);
+            if (n > 0) return Resp.Choca($"Aparece en {n} {queCuenta} del historial: se queda oculto para no perderlo.");
+
+            tabla(db).Remove(item); // sus procesos (si es proveedor) se borran con él
+            await db.SaveChangesAsync();
+            return Results.NoContent();
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
     }
 
-    private static Task<List<CatalogoDto>> Lista<T>(IQueryable<T> q) where T : Catalogo =>
-        q.OrderBy(x => x.Nombre).Select(x => new CatalogoDto(x.Id, x.Nombre, x.Activo)).ToListAsync();
+    private static async Task<List<CatalogoListaDto>> Lista<T>(IQueryable<T> q, Dictionary<int, int> usos) where T : Catalogo
+    {
+        var lista = await q.OrderBy(x => x.Nombre).Select(x => new { x.Id, x.Nombre, x.Activo }).ToListAsync();
+        return lista.Select(x => new CatalogoListaDto(x.Id, x.Nombre, x.Activo, usos.GetValueOrDefault(x.Id))).ToList();
+    }
 
     private static CatalogoDto Dto(Catalogo x) => new(x.Id, x.Nombre, x.Activo);
 
@@ -119,6 +217,29 @@ public static partial class CatalogosApi
         if (string.IsNullOrWhiteSpace(s)) return null;
         var n = Espacios().Replace(s.Trim(), " ");
         return n.Length <= 80 ? n : null;
+    }
+
+    // ---------- Ajustes ----------
+    private static async Task<AjustesDto> LeerAjustes(AppDb db)
+    {
+        var d = await db.Ajustes.ToDictionaryAsync(a => a.Clave, a => a.Valor);
+        List<string>? tallas = null;
+        if (d.TryGetValue(ClaveTallas, out var json))
+        {
+            try { tallas = JsonSerializer.Deserialize<List<string>>(json); }
+            catch (JsonException) { /* valor dañado: se usan las de fábrica */ }
+        }
+        return new AjustesDto(tallas, Entero(d, ClaveCapProduccion), Entero(d, ClaveCapEmpaque));
+    }
+
+    private static int? Entero(Dictionary<string, string> d, string clave) =>
+        d.TryGetValue(clave, out var v) && int.TryParse(v, out var n) ? n : null;
+
+    private static async Task Poner(AppDb db, string clave, string valor)
+    {
+        var a = await db.Ajustes.FindAsync(clave);
+        if (a is null) db.Ajustes.Add(new Ajuste { Clave = clave, Valor = valor });
+        else a.Valor = valor;
     }
 
     [GeneratedRegex(@"\s+")]

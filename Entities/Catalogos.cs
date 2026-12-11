@@ -11,6 +11,13 @@ public class Proveedor : Catalogo
 {
     /// <summary>Procesos que hace (Mara → Bordado). Sirve para ofrecer solo a los que hacen ese proceso al crear una orden.</summary>
     public List<ProveedorProceso> Procesos { get; set; } = [];
+
+    /// <summary>
+    /// Precio fijo por pieza, en centavos (opcional; pensado para los internos).
+    /// Solo sirve para llenar el precio al crear una orden con este proveedor: se puede cambiar en la orden,
+    /// y cambiarlo aquí no toca las órdenes ya hechas (cada orden guarda su propio precio).
+    /// </summary>
+    public long? PrecioDefaultCentavos { get; set; }
 }
 
 /// <summary>Bordado, Estampado, Confección, Piedra…</summary>
