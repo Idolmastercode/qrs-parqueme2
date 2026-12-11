@@ -525,9 +525,6 @@ namespace qrs_back.Api.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
-                    b.Property<long?>("PrecioDefaultCentavos")
-                        .HasColumnType("INTEGER");
-
                     b.HasKey("Id");
 
                     b.HasIndex("Nombre")
@@ -700,6 +697,9 @@ namespace qrs_back.Api.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("ProcesoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PrecioCentavos")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("ProveedorId", "ProcesoId");

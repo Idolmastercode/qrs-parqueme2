@@ -16,13 +16,17 @@ public record CatalogoListaDto(int Id, string Nombre, bool Activo, int Usos);
 /// <summary>Cuerpo para crear o editar. En PUT, lo que venga null no se toca.</summary>
 public record GuardarCatalogo(string? Nombre, bool? Activo);
 
-/// <summary>Proveedor con los procesos que hace (procesoIds) y su precio fijo opcional.</summary>
-public record ProveedorDto(int Id, string Nombre, bool Activo, List<int> ProcesoIds, long? PrecioDefaultCentavos, int Usos);
+/// <summary>
+/// Proveedor con los procesos que hace (procesoIds) y, por proceso, su precio fijo opcional:
+/// precios = { procesoId: centavos } (solo los que tienen precio).
+/// </summary>
+public record ProveedorDto(int Id, string Nombre, bool Activo, List<int> ProcesoIds, Dictionary<int, long> Precios, int Usos);
 
-public record ProcesosDeProveedor(List<int>? ProcesoIds);
-
-/// <summary>null = sin precio fijo.</summary>
-public record PrecioDeProveedor(long? PrecioDefaultCentavos);
+/// <summary>
+/// Reemplaza la lista completa de procesos que hace. precios (solo admin) = { procesoId: centavos | null };
+/// si no viene, los precios no se tocan. Un proceso que no venga en precios queda sin precio fijo.
+/// </summary>
+public record ProcesosDeProveedor(List<int>? ProcesoIds, Dictionary<int, long?>? Precios);
 
 /// <summary>Ajustes generales. null = no se ha cambiado: el panel usa el de fábrica.</summary>
 public record AjustesDto(List<string>? Tallas, int? CapacidadProduccion, int? CapacidadEmpaque);
@@ -38,14 +42,14 @@ public static partial class CatalogosApi
         // Todo junto en una sola llamada al abrir el panel (y en cada actualización automática).
         // Incluye los ocultos para que las órdenes viejas sigan mostrando su nombre;
         // el front solo ofrece los activos en las listas para elegir.
-        // Recepción no ve precios: a ellos les llega el precio fijo de los proveedores vacío.
+        // Recepción no ve precios: a ellos les llegan los precios fijos de los proveedores vacíos.
         app.MapGet("/api/catalogos", async (ClaimsPrincipal yo, AppDb db) =>
         {
             var porCliente = await db.Producciones.GroupBy(p => p.ClienteId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var porProveedor = await db.Ordenes.GroupBy(o => o.ProveedorId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var porProceso = await db.Ordenes.GroupBy(o => o.ProcesoId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
             var proveedores = await Proveedores(db, porProveedor);
-            if (OrdenesApi.SinPrecios(yo)) proveedores = proveedores.Select(p => p with { PrecioDefaultCentavos = null }).ToList();
+            if (OrdenesApi.SinPrecios(yo)) proveedores = proveedores.Select(p => p with { Precios = new Dictionary<int, long>() }).ToList();
 
             return new
             {
@@ -65,8 +69,10 @@ public static partial class CatalogosApi
         Mapear<Proceso>(app, "procesos", "proceso", db => db.Procesos, "órdenes",
             (db, id) => db.Ordenes.IgnoreQueryFilters().CountAsync(o => o.ProcesoId == id));
 
-        // Qué procesos hace un proveedor (reemplaza la lista completa): { procesoIds: [1, 3] }
-        app.MapPut("/api/proveedores/{id:int}/procesos", async (int id, ProcesosDeProveedor cuerpo, AppDb db) =>
+        // Qué procesos hace un proveedor y su precio fijo en cada uno (reemplaza la lista completa):
+        //   { procesoIds: [2, 3], precios: { "2": 850, "3": 400 } }
+        // Los precios solo los cambia el admin y no tocan ninguna orden ya hecha: solo llenan el precio de las nuevas.
+        app.MapPut("/api/proveedores/{id:int}/procesos", async (int id, ProcesosDeProveedor cuerpo, ClaimsPrincipal yo, AppDb db) =>
         {
             var prov = await db.Proveedores.Include(p => p.Procesos).FirstOrDefaultAsync(p => p.Id == id);
             if (prov is null) return Results.NotFound();
@@ -74,27 +80,22 @@ public static partial class CatalogosApi
             var ids = (cuerpo.ProcesoIds ?? []).Distinct().ToList();
             var existen = await db.Procesos.Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToListAsync();
             if (existen.Count != ids.Count) return Resp.Mal("Alguno de esos procesos no existe.");
+            if (cuerpo.Precios is not null)
+            {
+                if (!yo.IsInRole(Roles.Admin)) return Results.Json(new { error = "Solo el admin cambia los precios fijos." }, statusCode: StatusCodes.Status403Forbidden);
+                if (cuerpo.Precios.Values.Any(v => v is < 0 or > 100_000_000)) return Resp.Mal("Escribe un precio válido.");
+            }
 
             prov.Procesos.RemoveAll(x => !ids.Contains(x.ProcesoId));
             foreach (var pid in ids.Where(pid => prov.Procesos.All(x => x.ProcesoId != pid)))
                 prov.Procesos.Add(new ProveedorProceso { ProveedorId = id, ProcesoId = pid });
+            if (cuerpo.Precios is not null)
+                foreach (var pp in prov.Procesos)
+                    pp.PrecioCentavos = cuerpo.Precios.TryGetValue(pp.ProcesoId, out var precio) ? precio : null;
 
             await db.SaveChangesAsync();
             return Results.Ok(await UnProveedor(db, id));
         });
-
-        // Precio fijo del proveedor (solo admin): { precioDefaultCentavos: 1250 } o null para quitarlo.
-        // No cambia ninguna orden ya hecha: solo se usa para llenar el precio de las nuevas.
-        app.MapPut("/api/proveedores/{id:int}/precio", async (int id, PrecioDeProveedor cuerpo, AppDb db) =>
-        {
-            var prov = await db.Proveedores.FindAsync(id);
-            if (prov is null) return Results.NotFound();
-            if (cuerpo.PrecioDefaultCentavos is < 0 or > 100_000_000) return Resp.Mal("Escribe un precio válido.");
-
-            prov.PrecioDefaultCentavos = cuerpo.PrecioDefaultCentavos;
-            await db.SaveChangesAsync();
-            return Results.Ok(await UnProveedor(db, id));
-        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
 
         // Ajustes generales (solo admin). Lo que venga null no se toca.
         // { tallas?: ["CH","M","G"], capacidadProduccion?: 3000, capacidadEmpaque?: 3000 }
@@ -127,9 +128,15 @@ public static partial class CatalogosApi
     {
         var lista = await db.Proveedores
             .OrderBy(x => x.Nombre)
-            .Select(x => new { x.Id, x.Nombre, x.Activo, ProcesoIds = x.Procesos.Select(pp => pp.ProcesoId).OrderBy(i => i).ToList(), x.PrecioDefaultCentavos })
+            .Select(x => new { x.Id, x.Nombre, x.Activo, Procesos = x.Procesos.Select(pp => new { pp.ProcesoId, pp.PrecioCentavos }).ToList() })
             .ToListAsync();
-        return lista.Select(x => new ProveedorDto(x.Id, x.Nombre, x.Activo, x.ProcesoIds, x.PrecioDefaultCentavos, usos.GetValueOrDefault(x.Id))).ToList();
+        return lista.Select(x => new ProveedorDto(
+            x.Id,
+            x.Nombre,
+            x.Activo,
+            x.Procesos.Select(pp => pp.ProcesoId).Order().ToList(),
+            x.Procesos.Where(pp => pp.PrecioCentavos != null).ToDictionary(pp => pp.ProcesoId, pp => pp.PrecioCentavos!.Value),
+            usos.GetValueOrDefault(x.Id))).ToList();
     }
 
     private static async Task<ProveedorDto> UnProveedor(AppDb db, int id)
