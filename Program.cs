@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.RateLimiting;
 using qrs_back.Data;
 using qrs_back.Endpoints;
@@ -12,10 +13,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AppDb>(o => o
     .UseSqlite(builder.Configuration.GetConnectionString("Qrs"))
+    // Tallas y lotes dependen de Orden, que tiene filtro de borrado lógico. Es intencional: si la orden
+    // está oculta, sus tallas también. EF lo advierte por si fuera un error; aquí no lo es.
     .ConfigureWarnings(w => w.Ignore(CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning)));
 
 builder.Services.AddOpenApi();
 
+// Quién puede abrir el panel (React) y llamar a la API: solo compus de la red de la oficina
+// (192.168.x.x, 10.x.x.x…). El panel vive en el servidor local, nunca en internet.
+// AllowCredentials: para que el navegador mande la cookie de la sesión.
 builder.Services.AddCors(o => o.AddPolicy("panel", p => p
     .SetIsOriginAllowed(EsRedLocal)
     .AllowAnyHeader()
@@ -24,6 +30,15 @@ builder.Services.AddCors(o => o.AddPolicy("panel", p => p
 
 // Usuarios y sesiones (cookie). Ver Seguridad/Sesiones.cs
 builder.Services.AddSesiones();
+
+// Las cookies de sesión se firman con unas claves. Se guardan en disco para que, cuando IIS reinicie
+// la app (actualización, reciclado), nadie pierda su sesión. Carpeta: appsettings → "CarpetaClaves"
+// (en el servidor, fuera de la carpeta de la app; p. ej. C:\qrs\datos\claves).
+var carpetaClaves = builder.Configuration["CarpetaClaves"] ?? Path.Combine(builder.Environment.ContentRootPath, "claves");
+var proteccion = builder.Services.AddDataProtection()
+    .SetApplicationName("qrs")
+    .PersistKeysToFileSystem(new DirectoryInfo(carpetaClaves));
+if (OperatingSystem.IsWindows()) proteccion.ProtectKeysWithDpapi(protectToLocalMachine: true);
 
 // Sincronización con la página pública de los QR (el "puente" en IONOS).
 // Se configura en appsettings.json → "Puente". Sin configurar, no hace nada.
@@ -42,6 +57,18 @@ builder.Services.AddRateLimiter(o =>
 });
 
 var app = builder.Build();
+
+// El panel (React ya compilado) vive en wwwroot junto con proveedor.html: un solo sitio sirve panel y API.
+// index.html nunca se guarda en caché, para que al actualizar todos vean la versión nueva al recargar
+// (los archivos de assets/ llevan un código en el nombre y esos sí se pueden guardar).
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = c =>
+    {
+        if (c.File.Name == "index.html") c.Context.Response.Headers.CacheControl = "no-cache";
+    },
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -121,6 +148,21 @@ app.MapDev(); // solo existe con "dotnet run" (Development): /api/dev/sembrar
 // Es un solo archivo en wwwroot; la página lee el token de la dirección y llama a /api/t/{token}.
 var paginaProveedor = Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "proveedor.html");
 app.MapGet("/t/{token}", () => Results.File(paginaProveedor, "text/html; charset=utf-8"));
+
+// Cualquier otra dirección que no sea de la API abre el panel (por si alguien guarda un enlace raro).
+// Las de /api que no existen siguen dando 404.
+app.MapFallback(async ctx =>
+{
+    var index = Path.Combine(app.Environment.WebRootPath ?? "", "index.html");
+    if (ctx.Request.Path.StartsWithSegments("/api") || !File.Exists(index))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    ctx.Response.ContentType = "text/html; charset=utf-8";
+    ctx.Response.Headers.CacheControl = "no-cache";
+    await ctx.Response.SendFileAsync(index);
+});
 
 // Primera vez: crea el usuario admin (ver "AdminInicial" en appsettings.json)
 await app.CrearAdminInicial();

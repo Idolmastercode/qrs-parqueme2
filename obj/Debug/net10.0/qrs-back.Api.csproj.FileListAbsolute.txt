@@ -298,3 +298,4 @@ C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\refint\qrs-back.Api.dll
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\qrs-back.Api.pdb
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\qrs-back.Api.genruntimeconfig.cache
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\ref\qrs-back.Api.dll
+C:\Users\WindowsMac\qrs\qrs-parqueme2\bin\Debug\net10.0\appsettings.Produccion.json
