@@ -264,8 +264,9 @@ public static class OrdenesApi
             // Recepción: solo entregas de su almacén, y sin tocar precios (aunque los manden)
             if (SinPrecios(yo))
             {
-                var proceso = await db.Procesos.Where(p => p.Id == o.ProcesoId).Select(p => p.Nombre).FirstAsync();
-                var suyo = yo.IsInRole(Roles.RecepcionProduccion) ? EsConfeccion(proceso) : !EsConfeccion(proceso);
+                var proceso = await db.Procesos.Where(p => p.Id == o.ProcesoId).Select(p => new { p.Nombre, p.Almacen }).FirstAsync();
+                var almacen = AlmacenDe(proceso.Nombre, proceso.Almacen);
+                var suyo = Almacenes.Llega(almacen, yo.IsInRole(Roles.RecepcionProduccion) ? Almacenes.Produccion : Almacenes.Empaque);
                 if (!suyo) return Results.Json(new { error = "Esta entrega es del otro almacén." }, statusCode: StatusCodes.Status403Forbidden);
                 c = c with { PrecioCentavos = null, PrecioSegundaCentavos = null, LotesSegundas = null };
             }
@@ -428,7 +429,12 @@ public static class OrdenesApi
     private static OrdenOut Para(ClaimsPrincipal yo, OrdenOut o) =>
         SinPrecios(yo) ? o with { PrecioCentavos = 0, PrecioSegundaCentavos = 0, LotesSegundas = new List<LoteDto>() } : o;
 
-    /// <summary>Confección → almacén de Producción; todo lo demás → Empaque ("Confeccion", "confección"… cuentan igual).</summary>
+    /// <summary>Almacén (calendario) de un proceso: el que eligió el admin, o la regla de fábrica si no ha elegido:
+    /// Confección → Empaque; todo lo demás → Producción.</summary>
+    internal static string AlmacenDe(string nombre, string? almacen) =>
+        almacen ?? (EsConfeccion(nombre) ? Almacenes.Empaque : Almacenes.Produccion);
+
+    /// <summary>¿Es Confección? ("Confeccion", "confección"… cuentan igual).</summary>
     internal static bool EsConfeccion(string nombre) =>
         string.Concat(nombre.Normalize(System.Text.NormalizationForm.FormD).Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark))
             .Trim().Equals("confeccion", StringComparison.OrdinalIgnoreCase);

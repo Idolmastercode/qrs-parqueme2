@@ -137,7 +137,6 @@ C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\rjimswa.dswa.cache.jso
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\rjsmrazor.dswa.cache.json
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\rjsmcshtml.dswa.cache.json
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\scopedcss\bundle\qrs-back.Api.styles.css
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\ytq1jjtow3-{0}-sjnh3v3r8p-sjnh3v3r8p.gz
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\hvdh6gpsq4-{0}-180dmtdpho-180dmtdpho.gz
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\otb3ji2v0y-{0}-gz8wlyv3qd-gz8wlyv3qd.gz
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\prkgh0v4rq-{0}-ri78v5iq2p-ri78v5iq2p.gz
@@ -153,5 +152,6 @@ C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\qrs-back.Api.pdb
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\qrs-back.Api.genruntimeconfig.cache
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\ref\qrs-back.Api.dll
 C:\Users\WindowsMac\qrs\qrs-parqueme2\bin\Release\net10.0\web.config
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\rplqu7yyew-{0}-2n01qni7lr-2n01qni7lr.gz
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\y4keh1m154-{0}-fr81ag18oz-fr81ag18oz.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\uxzr1bl6hh-{0}-x16kxvdrhq-x16kxvdrhq.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\v8rbrn2dpt-{0}-6g0ea5n3vb-6g0ea5n3vb.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\y4keh1m154-{0}-cd9auxfidt-cd9auxfidt.gz

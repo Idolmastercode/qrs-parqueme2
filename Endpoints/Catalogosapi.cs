@@ -26,6 +26,11 @@ public record ProveedorDto(int Id, string Nombre, bool Activo, List<int> Proceso
 /// Reemplaza la lista completa de procesos que hace. precios (solo admin) = { procesoId: centavos | null };
 /// si no viene, los precios no se tocan. Un proceso que no venga en precios queda sin precio fijo.
 /// </summary>
+/// <summary>Proceso con el almacén (calendario) donde se recibe: "produccion", "empaque" o "ambos".</summary>
+public record ProcesoDto(int Id, string Nombre, bool Activo, string Almacen, int Usos);
+
+public record AlmacenDeProceso(string? Almacen);
+
 public record ProcesosDeProveedor(List<int>? ProcesoIds, Dictionary<int, long?>? Precios);
 
 /// <summary>Ajustes generales. null = no se ha cambiado: el panel usa el de fábrica.</summary>
@@ -56,7 +61,7 @@ public static partial class CatalogosApi
                 empresas = await Lista(db.Empresas, new Dictionary<int, int>()),
                 clientes = await Lista(db.Clientes, porCliente),
                 proveedores,
-                procesos = await Lista(db.Procesos, porProceso),
+                procesos = await Procesos(db, porProceso),
                 ajustes = await LeerAjustes(db),
             };
         });
@@ -95,7 +100,21 @@ public static partial class CatalogosApi
 
             await db.SaveChangesAsync();
             return Results.Ok(await UnProveedor(db, id));
-        });
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
+
+        // En qué calendario se recibe un proceso (solo admin): { almacen: "produccion" | "empaque" | "ambos" }.
+        // Solo decide dónde se ven y se reciben sus entregas; no cambia nada más de las órdenes.
+        app.MapPut("/api/procesos/{id:int}/almacen", async (int id, AlmacenDeProceso cuerpo, AppDb db) =>
+        {
+            var proc = await db.Procesos.FindAsync(id);
+            if (proc is null) return Results.NotFound();
+            if (!Almacenes.Valido(cuerpo.Almacen)) return Resp.Mal("Elige Producción, Empaque o Ambos.");
+
+            proc.Almacen = cuerpo.Almacen;
+            await db.SaveChangesAsync();
+            var usos = await db.Ordenes.CountAsync(o => o.ProcesoId == id);
+            return Results.Ok(new ProcesoDto(proc.Id, proc.Nombre, proc.Activo, OrdenesApi.AlmacenDe(proc.Nombre, proc.Almacen), usos));
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
 
         // Ajustes generales (solo admin). Lo que venga null no se toca.
         // { tallas?: ["CH","M","G"], capacidadProduccion?: 3000, capacidadEmpaque?: 3000 }
@@ -139,6 +158,12 @@ public static partial class CatalogosApi
             usos.GetValueOrDefault(x.Id))).ToList();
     }
 
+    private static async Task<List<ProcesoDto>> Procesos(AppDb db, Dictionary<int, int> usos)
+    {
+        var lista = await db.Procesos.OrderBy(x => x.Nombre).Select(x => new { x.Id, x.Nombre, x.Activo, x.Almacen }).ToListAsync();
+        return lista.Select(x => new ProcesoDto(x.Id, x.Nombre, x.Activo, OrdenesApi.AlmacenDe(x.Nombre, x.Almacen), usos.GetValueOrDefault(x.Id))).ToList();
+    }
+
     private static async Task<ProveedorDto> UnProveedor(AppDb db, int id)
     {
         var usos = await db.Ordenes.CountAsync(o => o.ProveedorId == id);
@@ -146,6 +171,7 @@ public static partial class CatalogosApi
     }
 
     // GET    /api/{ruta}       lista
+    // Escribir (alta, cambios, borrar) es solo del admin: así nadie da de alta "bordado" junto a "Bordado".
     // POST   /api/{ruta}       { nombre }            → 201, 400 si viene vacío, 409 si ya existe
     // PUT    /api/{ruta}/{id}  { nombre?, activo? }  → 200, 404, 409   (activo:false = ocultar)
     // DELETE /api/{ruta}/{id}  solo admin, solo si está oculto y nunca se usó (si no, se queda para el historial)
@@ -170,7 +196,7 @@ public static partial class CatalogosApi
             tabla(db).Add(item);
             await db.SaveChangesAsync();
             return Results.Created($"/api/{ruta}/{item.Id}", Dto(item));
-        });
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
 
         g.MapPut("/{id:int}", async (int id, GuardarCatalogo cuerpo, AppDb db) =>
         {
@@ -189,7 +215,7 @@ public static partial class CatalogosApi
 
             await db.SaveChangesAsync();
             return Results.Ok(Dto(item));
-        });
+        }).RequireAuthorization(p => p.RequireRole(Roles.Admin));
 
         // Borrar de verdad solo lo que nunca se usó (capturado por error). Lo usado se queda oculto
         // para que el historial siga mostrando su nombre. Cuentan también las órdenes borradas.

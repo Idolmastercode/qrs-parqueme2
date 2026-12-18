@@ -14,7 +14,14 @@ public class Proveedor : Catalogo
 }
 
 /// <summary>Bordado, Estampado, Confección, Piedra…</summary>
-public class Proceso : Catalogo { }
+public class Proceso : Catalogo
+{
+    /// <summary>
+    /// En qué calendario (almacén) se recibe: "produccion", "empaque" o "ambos". Lo cambia el admin en Ajustes → Catálogos.
+    /// null = la regla de fábrica: Confección → empaque, todo lo demás → produccion.
+    /// </summary>
+    public string? Almacen { get; set; }
+}
 
 /// <summary>Qué proveedor hace qué proceso. Uno puede hacer varios.</summary>
 public class ProveedorProceso

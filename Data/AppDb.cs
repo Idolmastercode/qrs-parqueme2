@@ -119,6 +119,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             e.Property(x => x.Sello).HasMaxLength(40).IsRequired();
         });
 
+        b.Entity<Proceso>().Property(x => x.Almacen).HasMaxLength(20);
+
         // ---------- Ajustes generales (tallas, capacidad de los almacenes) ----------
         b.Entity<Ajuste>(e =>
         {

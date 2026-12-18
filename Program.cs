@@ -164,6 +164,10 @@ app.MapFallback(async ctx =>
     await ctx.Response.SendFileAsync(index);
 });
 
+// Al arrancar, la base se pone al día sola con las migraciones nuevas (así, en el servidor basta con publicar).
+using (var scope = app.Services.CreateScope())
+    await scope.ServiceProvider.GetRequiredService<AppDb>().Database.MigrateAsync();
+
 // Primera vez: crea el usuario admin (ver "AdminInicial" en appsettings.json)
 await app.CrearAdminInicial();
 
