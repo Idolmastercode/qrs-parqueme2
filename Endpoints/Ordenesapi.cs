@@ -293,8 +293,6 @@ public static class OrdenesApi
                 var x = conteo.FirstOrDefault(y => Igual(y.Talla, t.Talla));
                 if (x is null) return Resp.Mal($"Falta lo recibido de la talla {t.Talla}.");
                 if (x.Primeras < 0 || x.Segundas < 0) return Resp.Mal($"Talla {t.Talla}: no puede haber cantidades negativas.");
-                if (x.Primeras + x.Segundas > t.Pedidas)
-                    return Resp.Mal($"Talla {t.Talla}: llegaron {x.Primeras + x.Segundas} y solo se pidieron {t.Pedidas}.");
                 recibidas.Add(new TallaDto(t.Talla, t.Pedidas, x.Primeras, x.Segundas));
             }
             // Sin lotes (se registró desde el calendario, sin precios): se quedan los que tenía, si todavía caben
@@ -484,8 +482,7 @@ public static class OrdenesApi
             if (t.Pedidas < 0 || t.Primeras < 0 || t.Segundas < 0) return $"Talla {t.Talla}: no puede haber cantidades negativas.";
             // Pedir 0 de una talla no tiene sentido (y el proveedor no podría mandar nada)
             if (t.Pedidas == 0) return $"Talla {t.Talla}: pon cuántas piezas se piden, o quita esa talla.";
-            if (t.Primeras + t.Segundas > t.Pedidas)
-                return $"Talla {t.Talla}: primeras + segundas ({t.Primeras + t.Segundas}) pasan de las pedidas ({t.Pedidas}).";
+            // Pueden llegar más de las pedidas: se registran tal cual (en recepción se decide qué se anota)
         }
         return null;
     }
