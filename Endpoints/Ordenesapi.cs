@@ -570,10 +570,6 @@ public static class OrdenesApi
         }
     }
 
-    // =====================================================================
-    //  Token del enlace: 10 caracteres al azar sin 0/O/1/l/i para que se pueda dictar ("k7f2m-9qxae")
-    // =====================================================================
-
     private const string Alfabeto = "23456789abcdefghjkmnpqrstuvwxyz";
 
     private static async Task<string> TokenLibre(AppDb db)
