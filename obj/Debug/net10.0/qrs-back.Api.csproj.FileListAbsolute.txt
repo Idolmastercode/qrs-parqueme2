@@ -300,8 +300,8 @@ C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\qrs-back.Api.genruntimec
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\ref\qrs-back.Api.dll
 C:\Users\WindowsMac\qrs\qrs-parqueme2\bin\Debug\net10.0\appsettings.Produccion.json
 C:\Users\WindowsMac\qrs\qrs-parqueme2\bin\Debug\net10.0\web.config
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\uxzr1bl6hh-{0}-x16kxvdrhq-x16kxvdrhq.gz
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\v8rbrn2dpt-{0}-6g0ea5n3vb-6g0ea5n3vb.gz
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\hvdh6gpsq4-{0}-180dmtdpho-180dmtdpho.gz
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\otb3ji2v0y-{0}-gz8wlyv3qd-gz8wlyv3qd.gz
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\y4keh1m154-{0}-cd9auxfidt-cd9auxfidt.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\qjnbzqy4mb-{0}-qj9pulsmps-qj9pulsmps.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\dzh4vwpv8f-{0}-w086lxn4na-w086lxn4na.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Debug\net10.0\compressed\y4keh1m154-{0}-3l7qeqxjpc-3l7qeqxjpc.gz

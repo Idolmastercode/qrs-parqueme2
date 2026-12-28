@@ -152,6 +152,6 @@ C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\qrs-back.Api.pdb
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\qrs-back.Api.genruntimeconfig.cache
 C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\ref\qrs-back.Api.dll
 C:\Users\WindowsMac\qrs\qrs-parqueme2\bin\Release\net10.0\web.config
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\bz4v8ij1an-{0}-x73ucl4vri-x73ucl4vri.gz
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\pyprzzaqy9-{0}-gloqe4x6jn-gloqe4x6jn.gz
-C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\y4keh1m154-{0}-n5vqajzf5a-n5vqajzf5a.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\b0w04n8ja0-{0}-29j6al6m65-29j6al6m65.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\nsvb5n51p2-{0}-uckccmj468-uckccmj468.gz
+C:\Users\WindowsMac\qrs\qrs-parqueme2\obj\Release\net10.0\compressed\y4keh1m154-{0}-mwlbhz40h9-mwlbhz40h9.gz

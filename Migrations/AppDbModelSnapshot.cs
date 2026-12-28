@@ -321,6 +321,9 @@ namespace qrs_back.Api.Migrations
                     b.Property<long>("Np")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("Parte")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("PedidoCorregidoEn")
                         .HasColumnType("TEXT");
 

@@ -19,18 +19,19 @@ public record OrdenOut(
     long PrecioCentavos, long PrecioSegundaCentavos, string Comentario,
     string? Token, DateTime? RecibidoEn, string? CitaPropuesta, string? CitaConfirmada,
     DateTime CreadoEn, List<TallaDto> Tallas, List<LoteDto> LotesSegundas,
-    DateTime? EntregadaEn, string? RecibioNombre, string? NotaEntrega, List<TallaDto>? Declarado);
+    DateTime? EntregadaEn, string? RecibioNombre, string? NotaEntrega, List<TallaDto>? Declarado, int? Parte = null);
 
 /// <summary>Nueva orden. Si la OP ya existe manda produccionId; si es nueva, manda nuevaProduccion.</summary>
 public record OrdenNueva(
     int? ProduccionId, ProduccionIn? NuevaProduccion,
     long Np, int ProcesoId, int ProveedorId, long PrecioCentavos, long PrecioSegundaCentavos,
-    List<TallaDto>? Tallas, string? Comentario);
+    List<TallaDto>? Tallas, string? Comentario, int? Parte = null);
 
-/// <summary>Cambios parciales: solo se toca lo que venga. Sirve para "Editar operación" y para guardar el conteo.</summary>
+/// <summary>Cambios parciales: solo se toca lo que venga. Sirve para "Editar operación" y para guardar el conteo.
+/// La parte (1234.1) va con la operación: si viene Np, la parte es la que venga (null = sin parte).</summary>
 public record OrdenCambios(
     long? Np, int? ProcesoId, int? ProveedorId, long? PrecioCentavos, long? PrecioSegundaCentavos,
-    List<TallaDto>? Tallas, string? Comentario, List<LoteDto>? LotesSegundas);
+    List<TallaDto>? Tallas, string? Comentario, List<LoteDto>? LotesSegundas, int? Parte = null);
 
 /// <summary>null o "" quita la cita (y el formulario del proveedor vuelve a abrirse).</summary>
 public record CitaIn(string? CitaConfirmada);
@@ -109,7 +110,7 @@ public static class OrdenesApi
             else return Resp.Mal("Falta la OP.");
 
             var excepto = (int?)null;
-            if (await RevisarCampos(db, prod.EmpresaId, c.Np, c.ProcesoId, c.ProveedorId, c.PrecioCentavos, c.PrecioSegundaCentavos, excepto) is IResult e1) return e1;
+            if (await RevisarCampos(db, prod.EmpresaId, prod.Id, c.Np, c.Parte, c.ProcesoId, c.ProveedorId, c.PrecioCentavos, c.PrecioSegundaCentavos, excepto) is IResult e1) return e1;
 
             var tallas = LimpiarTallas(c.Tallas);
             if (RevisarTallas(tallas) is string e2) return Resp.Mal(e2);
@@ -119,6 +120,7 @@ public static class OrdenesApi
             {
                 Produccion = prod,
                 Np = c.Np,
+                Parte = c.Parte,
                 ProcesoId = c.ProcesoId,
                 ProveedorId = c.ProveedorId,
                 PrecioCentavos = c.PrecioCentavos,
@@ -154,11 +156,12 @@ public static class OrdenesApi
             var empresaId = await db.Producciones.Where(p => p.Id == o.ProduccionId).Select(p => p.EmpresaId).FirstAsync();
 
             var np = c.Np ?? o.Np;
+            var parte = c.Np is null ? o.Parte : c.Parte;
             var procesoId = c.ProcesoId ?? o.ProcesoId;
             var proveedorId = c.ProveedorId ?? o.ProveedorId;
             var precio = c.PrecioCentavos ?? o.PrecioCentavos;
             var precioSegunda = c.PrecioSegundaCentavos ?? o.PrecioSegundaCentavos;
-            if (await RevisarCampos(db, empresaId, np, procesoId, proveedorId, precio, precioSegunda, id) is IResult e1) return e1;
+            if (await RevisarCampos(db, empresaId, o.ProduccionId, np, parte, procesoId, proveedorId, precio, precioSegunda, id) is IResult e1) return e1;
 
             // Lo que no venga se valida con lo que ya tiene: si bajan las segundas, los lotes viejos también deben cuadrar
             var tallas = c.Tallas is null
@@ -173,6 +176,7 @@ public static class OrdenesApi
             if (RevisarComentario(c.Comentario) is string e4) return Resp.Mal(e4);
 
             o.Np = np;
+            o.Parte = parte;
             o.ProcesoId = procesoId;
             o.ProveedorId = proveedorId;
             o.PrecioCentavos = precio;
@@ -416,7 +420,8 @@ public static class OrdenesApi
         o.Tallas.OrderBy(t => t.Posicion).Select(t => new TallaDto(t.Talla, t.Pedidas, t.Primeras, t.Segundas)).ToList(),
         o.LotesSegundas.OrderBy(l => l.Id).Select(l => new LoteDto(l.Cantidad, l.PrecioCentavos, l.Talla, l.Motivo)).ToList(),
         o.EntregadaEn, o.RecibioNombre, o.NotaEntrega,
-        o.DeclaradoJson is null ? null : JsonSerializer.Deserialize<List<TallaDto>>(o.DeclaradoJson, Json));
+        o.DeclaradoJson is null ? null : JsonSerializer.Deserialize<List<TallaDto>>(o.DeclaradoJson, Json),
+        o.Parte);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -457,17 +462,29 @@ public static class OrdenesApi
     //  Validaciones (null = todo bien)
     // =====================================================================
 
+    /// <summary>Operación como se muestra: 1234, o 1234.1 si es una parte.</summary>
+    internal static string NpTexto(long np, int? parte) => parte is int p ? $"{np}.{p}" : np.ToString(CultureInfo.InvariantCulture);
+
+    /// <param name="produccionId">OP a la que va (0 si es una OP nueva).</param>
     private static async Task<IResult?> RevisarCampos(
-        AppDb db, int empresaId, long np, int procesoId, int proveedorId, long precio, long precioSegunda, int? excepto)
+        AppDb db, int empresaId, int produccionId, long np, int? parte, int procesoId, int proveedorId, long precio, long precioSegunda, int? excepto)
     {
         if (np <= 0) return Resp.Mal("La operación debe ser un número mayor a 0.");
+        if (parte is < 1 or > 99) return Resp.Mal("La parte va del 1 al 99 (1234.1).");
         if (precio < 0 || precioSegunda < 0) return Resp.Mal("Los precios no pueden ser negativos.");
         if (!await db.Procesos.AnyAsync(x => x.Id == procesoId)) return Resp.Mal("Ese proceso no existe.");
         if (!await db.Proveedores.AnyAsync(x => x.Id == proveedorId)) return Resp.Mal("Ese proveedor no existe.");
 
-        // Operación única por empresa (no lo puede forzar SQLite porque la empresa vive en la producción)
-        if (await db.Ordenes.AnyAsync(o => o.Np == np && o.Produccion.EmpresaId == empresaId && o.Id != excepto))
-            return Resp.Choca($"La operación {np} ya existe en esa empresa.");
+        // Operación (con su parte) única por empresa (no lo puede forzar SQLite porque la empresa vive en la producción).
+        // Partes: 1234, 1234.1, 1234.2… son el mismo proceso de SAP repartido a mano: misma OP y mismo proceso.
+        var mismos = await db.Ordenes
+            .Where(o => o.Np == np && o.Produccion.EmpresaId == empresaId && o.Id != excepto)
+            .Select(o => new { o.Parte, o.ProduccionId, o.ProcesoId })
+            .ToListAsync();
+        if (mismos.Any(o => o.Parte == parte))
+            return Resp.Choca($"La operación {NpTexto(np, parte)} ya existe en esa empresa.");
+        if (mismos.Any(o => o.ProduccionId != produccionId || o.ProcesoId != procesoId))
+            return Resp.Choca($"La operación {np} ya está en otra OP o con otro proceso: sus partes van en la misma OP y el mismo proceso.");
         return null;
     }
 
@@ -570,6 +587,10 @@ public static class OrdenesApi
         }
     }
 
+    // =====================================================================
+    //  Token del enlace: 10 caracteres al azar sin 0/O/1/l/i para que se pueda dictar ("k7f2m-9qxae")
+    // =====================================================================
+
     private const string Alfabeto = "23456789abcdefghjkmnpqrstuvwxyz";
 
     private static async Task<string> TokenLibre(AppDb db)
@@ -578,6 +599,7 @@ public static class OrdenesApi
         {
             var s = RandomNumberGenerator.GetString(Alfabeto, 10);
             var token = $"{s[..5]}-{s[5..]}";
+            // Incluye órdenes borradas: un enlace viejo nunca debe abrir una orden distinta
             if (!await db.Ordenes.IgnoreQueryFilters().AnyAsync(o => o.Token == token)) return token;
         }
     }

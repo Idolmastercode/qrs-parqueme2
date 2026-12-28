@@ -29,6 +29,8 @@ public class Orden : IConFechas, IBorrable
     /// forzarlo con un índice: se valida en la API al crear/editar.
     /// </summary>
     public long Np { get; set; }
+        /// <summary>Parte de la operación (1234.1): el mismo proceso de SAP repartido a mano. null = sin parte.</summary>
+    public int? Parte { get; set; }
 
     public int ProcesoId { get; set; }
     public Proceso Proceso { get; set; } = null!;
