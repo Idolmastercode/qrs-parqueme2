@@ -578,7 +578,6 @@ public static class OrdenesApi
         {
             var s = RandomNumberGenerator.GetString(Alfabeto, 10);
             var token = $"{s[..5]}-{s[5..]}";
-            // Incluye órdenes borradas: un enlace viejo nunca debe abrir una orden distinta
             if (!await db.Ordenes.IgnoreQueryFilters().AnyAsync(o => o.Token == token)) return token;
         }
     }
