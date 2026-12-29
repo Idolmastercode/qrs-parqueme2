@@ -27,6 +27,10 @@ public record OrdenNueva(
     long Np, int ProcesoId, int ProveedorId, long PrecioCentavos, long PrecioSegundaCentavos,
     List<TallaDto>? Tallas, string? Comentario, int? Parte = null);
 
+/// <summary>Una parte al dividir: Id = orden que ya existe (la original o una parte anterior); sin Id = parte nueva.</summary>
+public record ParteDivision(int? Id, int ProveedorId, long PrecioCentavos, long PrecioSegundaCentavos, List<TallaDto> Tallas);
+public record Division(List<ParteDivision> Partes);
+
 /// <summary>Cambios parciales: solo se toca lo que venga. Sirve para "Editar operación" y para guardar el conteo.
 /// La parte (1234.1) va con la operación: si viene Np, la parte es la que venga (null = sin parte).</summary>
 public record OrdenCambios(
@@ -61,6 +65,7 @@ public record ReaperturaIn(string? Motivo, string? Quien);
 /// POST   /api/ordenes/{id}/entrega          registrar lo que llegó (queda cerrada)
 /// POST   /api/ordenes/{id}/reabrir-entrega  { motivo, quien }
 /// POST   /api/ordenes/{id}/corregir-pedido  descarta la respuesta del proveedor para poder cambiar el pedido
+/// POST   /api/ordenes/{id}/dividir          reparte la operación en partes (1234.0, 1234.1…) en un solo movimiento
 ///
 /// Bloqueos:
 ///   - Con la entrega registrada no se edita, no se cambia la cita ni se borra (hay que reabrirla).
@@ -368,6 +373,77 @@ public static class OrdenesApi
             return Results.Ok(Out(o));
         });
 
+        // ---------- Dividir: el mismo proceso de SAP repartido entre maquileros (1234.0, 1234.1, 1234.2…) ----------
+        // Llegan todas las partes del grupo: las que ya existen se ajustan y las nuevas se crean con la parte que sigue.
+        // Si a una parte que ya respondió le cambian cantidades o proveedor, se descarta su respuesta (como «Corregir pedido»).
+        // Todo se guarda junto: o queda la división completa o no queda nada.
+        g.MapPost("/{id:int}/dividir", async (int id, Division d, AppDb db) =>
+        {
+            var o = await db.Ordenes.Include(x => x.Produccion).FirstOrDefaultAsync(x => x.Id == id);
+            if (o is null) return Results.NotFound();
+            var empresaId = o.Produccion.EmpresaId;
+            var grupo = await ConDetalle(db).Where(x => x.Np == o.Np && x.Produccion.EmpresaId == empresaId).ToListAsync();
+            var partes = d.Partes ?? [];
+            if (partes.Count < 2) return Resp.Mal("Divide en al menos 2 partes.");
+            if (partes.Count > 20) return Resp.Mal("Máximo 20 partes.");
+            if (partes.Where(p => p.Id is not null).GroupBy(p => p.Id).Any(x => x.Count() > 1)) return Resp.Mal("Una parte viene repetida.");
+
+            var siguiente = grupo.Max(x => x.Parte ?? 0) + 1;
+            var resultado = new List<Orden>();
+            foreach (var p in partes)
+            {
+                var tallas = LimpiarTallas(p.Tallas).Where(t => t.Pedidas > 0).ToList();
+                if (tallas.Count == 0) return Resp.Mal("Cada parte debe llevar piezas.");
+                if (RevisarTallas(tallas) is string e2) return Resp.Mal(e2);
+
+                if (p.Id is int pid)
+                {
+                    var x = grupo.FirstOrDefault(g => g.Id == pid);
+                    if (x is null) return Resp.Mal("Esa parte no es de esta operación.");
+                    var texto = NpTexto(x.Np, x.Parte ?? 0);
+                    var cambia = x.ProveedorId != p.ProveedorId || !MismoPedido(x, tallas);
+                    if (x.EntregadaEn is not null)
+                    {
+                        if (cambia || x.PrecioCentavos != p.PrecioCentavos || x.PrecioSegundaCentavos != p.PrecioSegundaCentavos)
+                            return Resp.Choca($"La {texto} ya se entregó. Para cambiarla, reábrela.");
+                        resultado.Add(x);
+                        continue;
+                    }
+                    if (await RevisarCampos(db, empresaId, x.ProduccionId, x.Np, x.Parte, x.ProcesoId, p.ProveedorId, p.PrecioCentavos, p.PrecioSegundaCentavos, x.Id) is IResult e1) return e1;
+                    if (cambia && x.RecibidoEn is not null) DescartarRespuesta(db, x);
+                    if (!MismoPedido(x, tallas)) AplicarTallas(x, tallas.Select(t => t with { Primeras = 0, Segundas = 0 }).ToList());
+                    x.ProveedorId = p.ProveedorId;
+                    x.PrecioCentavos = p.PrecioCentavos;
+                    x.PrecioSegundaCentavos = p.PrecioSegundaCentavos;
+                    await Aprender(db, x.ProveedorId, x.ProcesoId);
+                    resultado.Add(x);
+                }
+                else
+                {
+                    var parte = siguiente++;
+                    if (parte > 99) return Resp.Mal("Máximo 99 partes por operación.");
+                    if (await RevisarCampos(db, empresaId, o.ProduccionId, o.Np, parte, o.ProcesoId, p.ProveedorId, p.PrecioCentavos, p.PrecioSegundaCentavos, null) is IResult e1) return e1;
+                    var nueva = new Orden
+                    {
+                        ProduccionId = o.ProduccionId,
+                        Np = o.Np,
+                        Parte = parte,
+                        ProcesoId = o.ProcesoId,
+                        ProveedorId = p.ProveedorId,
+                        PrecioCentavos = p.PrecioCentavos,
+                        PrecioSegundaCentavos = p.PrecioSegundaCentavos,
+                    };
+                    AplicarTallas(nueva, tallas.Select(t => t with { Primeras = 0, Segundas = 0 }).ToList());
+                    db.Ordenes.Add(nueva);
+                    await Aprender(db, nueva.ProveedorId, nueva.ProcesoId);
+                    resultado.Add(nueva);
+                }
+            }
+
+            await db.SaveChangesAsync();
+            return Results.Ok(resultado.Select(Out).ToList());
+        });
+
         // ---------- Corregir pedido: descarta la respuesta del proveedor (mismo enlace, formulario abierto otra vez) ----------
         g.MapPost("/{id:int}/corregir-pedido", async (int id, AppDb db) =>
         {
@@ -375,31 +451,7 @@ public static class OrdenesApi
             if (o is null) return Results.NotFound();
             if (o.EntregadaEn is not null) return Resp.Choca("La entrega ya se registró.");
 
-            db.CambiosOrden.Add(new CambioOrden
-            {
-                OrdenId = id,
-                Accion = "corregir-pedido",
-                Detalle = JsonSerializer.Serialize(new
-                {
-                    tallas = o.Tallas.OrderBy(t => t.Posicion).Select(t => new TallaDto(t.Talla, t.Pedidas, t.Primeras, t.Segundas)),
-                    comentario = o.Comentario,
-                    citaPropuesta = Cita(o.CitaPropuesta),
-                    citaConfirmada = Cita(o.CitaConfirmada),
-                    recibidoEn = o.RecibidoEn,
-                }, Json),
-                RegistradoEn = DateTime.UtcNow,
-            });
-            foreach (var t in o.Tallas)
-            {
-                t.Primeras = 0;
-                t.Segundas = 0;
-            }
-            o.LotesSegundas.Clear();
-            o.RecibidoEn = null;
-            o.CitaPropuesta = null;
-            o.CitaConfirmada = null;
-            o.DeclaradoJson = null;
-            o.PedidoCorregidoEn = DateTime.UtcNow;
+            DescartarRespuesta(db, o);
             await db.SaveChangesAsync();
             return Results.Ok(Out(o));
         });
@@ -429,6 +481,37 @@ public static class OrdenesApi
     internal static bool SinPrecios(ClaimsPrincipal yo) => yo.IsInRole(Roles.RecepcionProduccion) || yo.IsInRole(Roles.RecepcionEmpaque);
 
     /// <summary>Lo que se le manda a cada quien: a recepción, sin precios.</summary>
+    /// <summary>Descarta la respuesta del proveedor (conteo, cita, lotes) y deja el registro en el historial.
+    /// El enlace es el mismo: el proveedor vuelve a llenar el formulario.</summary>
+    private static void DescartarRespuesta(AppDb db, Orden o)
+    {
+        db.CambiosOrden.Add(new CambioOrden
+        {
+            OrdenId = o.Id,
+            Accion = "corregir-pedido",
+            Detalle = JsonSerializer.Serialize(new
+            {
+                tallas = o.Tallas.OrderBy(t => t.Posicion).Select(t => new TallaDto(t.Talla, t.Pedidas, t.Primeras, t.Segundas)),
+                comentario = o.Comentario,
+                citaPropuesta = Cita(o.CitaPropuesta),
+                citaConfirmada = Cita(o.CitaConfirmada),
+                recibidoEn = o.RecibidoEn,
+            }, Json),
+            RegistradoEn = DateTime.UtcNow,
+        });
+        foreach (var t in o.Tallas)
+        {
+            t.Primeras = 0;
+            t.Segundas = 0;
+        }
+        o.LotesSegundas.Clear();
+        o.RecibidoEn = null;
+        o.CitaPropuesta = null;
+        o.CitaConfirmada = null;
+        o.DeclaradoJson = null;
+        o.PedidoCorregidoEn = DateTime.UtcNow;
+    }
+
     private static OrdenOut Para(ClaimsPrincipal yo, OrdenOut o) =>
         SinPrecios(yo) ? o with { PrecioCentavos = 0, PrecioSegundaCentavos = 0, LotesSegundas = new List<LoteDto>() } : o;
 
