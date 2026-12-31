@@ -686,4 +686,4 @@ public static class OrdenesApi
             if (!await db.Ordenes.IgnoreQueryFilters().AnyAsync(o => o.Token == token)) return token;
         }
     }
-}
+} 
